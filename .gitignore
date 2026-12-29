@@ -1,0 +1,18 @@
+# Build outputs and local QA artifacts
+/dist/
+/dist-*/
+/release/
+/test-output/
+
+# Editor and developer files
+/.vs/
+/.vscode/
+/.idea/
+*.user
+*.suo
+*.tmp
+*.log
+
+# Local release credentials must never be committed
+*.token
+.env
