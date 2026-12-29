@@ -1,105 +1,121 @@
-# 分屏助手（ScreenSplitMirror）
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-在一台物理显示器上，同时看到并原生操作两个并排的独立 Windows 桌面区域。
+# SreenSplit (ScreenSplitMirror)
 
-当前物理屏 `\\.\DISPLAY1` 为 `1600×900`：
+SreenSplit displays two independent Windows desktops side by side on one physical monitor and lets you operate each desktop with native Windows input.
 
-- 物理屏全屏显示合成画面。
-- 左侧桌面 `\\.\DISPLAY49`：`800×900`。
-- 右侧桌面 `\\.\DISPLAY50`：`800×900`。
+The validated display layout is a physical `1600×900` monitor:
 
-两个桌面各有独立的任务栏、壁纸、窗口、焦点和鼠标悬停状态。同一时刻，一个物理鼠标和键盘只操作指针所在或当前聚焦的那一个桌面；在左边执行的操作不会复制到右边，反之亦然。它们是同一个 Windows 登录会话中的两个扩展显示面，不是两个隔离的用户账户。
+- The physical monitor shows the full composited view.
+- The left virtual desktop is `800×900`.
+- The right virtual desktop is `800×900`.
 
-## 实现
+Windows display identifiers such as `\\.\DISPLAY14` and `\\.\DISPLAY15` are assigned by Windows and may change between boots. Both virtual desktops have their own taskbar, wallpaper, windows, focus, and hover state. One physical mouse and keyboard operate only the desktop under the pointer or with current focus; input on one side is not replayed on the other. The two desktops are extended display surfaces inside the same Windows logon session, not isolated user accounts.
 
-- **虚拟显示器后端**：Virtual Display Driver `25.7.23`（驱动版本 `11.30.4.434`）创建两块 `800×900 @ 60Hz` 的扩展显示器。
-- **GPU 合成**：DXGI Desktop Duplication 抓取两块虚拟桌面的最新帧，Direct3D 11 在 GPU 上并排合成到物理屏上的全屏查看器，并持续按约 60 帧/秒呈现。
-- **原生鼠标输入**：系统真实指针由程序迁移并限制在两块虚拟桌面组成的区域内，由 Windows 原生处理移动、悬停、单击、双击、右键、菜单追踪、拖动、滚轮及窗口捕获。物理屏上另有一个置顶、鼠标穿透的同步光标影子，用来显示真实光标的形状和映射位置。
-- **原生键盘输入**：键盘由 Windows 直接发送给当前聚焦的虚拟桌面窗口；点击哪个桌面，键盘焦点和后续输入就留在哪个桌面。
-- **应用窗口归位**：部分应用从副任务栏启动时仍会被 Windows 放到主屏。程序识别新窗口及实际点击的任务栏所属桌面，把真实应用窗口移动到该侧并适配到 `800×900` 范围内；桌面上已运行的固定应用也可通过任务栏按钮唤入被点击的一侧。停止或退出时，程序限制过的窗口会恢复回物理主屏，鼠标指针也会映射回物理屏。
-- **双桌面图标层**：Windows 只在主显示器绘制桌面图标。程序枚举当前用户和公共桌面项目，在两块虚拟桌面上分别绘制透明图标层；单击选中、双击用真实 Shell 快捷方式启动，并在桌面文件变化后自动刷新。若通过虚拟桌面的原生右键菜单“新建”文件，Explorer 会把新项目直接画在发起的虚拟屏上，镜像层会跳过同一项目以避免重复显示；点击停止或退出时，程序再把该 Explorer 桌面项移到物理主屏的空闲图标位，保证回到主屏后可见。
-- **向日葵支持**：主动扫描 AweSun 的 Flutter 原生窗口，不只依赖前台窗口变化。主控制面板会完整显示在虚拟分屏区域；远程桌面连接产生的数字标题 `FlutterMultiWindow` 查看器会最大化填满被点击的虚拟桌面，并暂时收起控制面板，会话结束后再恢复。
-- **安全恢复与单实例**：退出前先解除最小化和最大化状态，再把窗口移回物理主屏；多个最大化的应用也不会留在已关闭的虚拟屏上。启动时及运行中还会巡查两块虚拟桌面上可见的应用窗口，把上次异常退出遗留、或未经过前台切换而直接弹出的窗口也纳入恢复清单，退出时按所在左/右桌面映射回物理主屏。同一用户会话只允许运行一个分屏实例，重复双击快捷方式不会叠加多套工具条。
-- **跟随系统语言**：控制窗口标题固定为英文 `ScreenSplitMirror Control`；窗口正文、工具条、按钮和错误信息根据 Windows 显示语言自动使用简体中文或英文。可用环境变量 `SCREENSPLITMIRROR_UI_LANGUAGE=zh-CN` 或 `en-US` 临时覆盖。
+## How it works
 
-以上都是真实窗口和原生输入，不是把一次点击复制到两边，也不是仅在画面上伪造菜单。
+- **Virtual display backend:** Virtual Display Driver `25.7.23` (driver version `11.30.4.434`) creates two extended `800×900 @ 60Hz` displays.
+- **GPU composition:** DXGI Desktop Duplication captures frames from both virtual desktops. Direct3D 11 composites them side by side into a full-screen viewer on the physical display at approximately 60 frames per second.
+- **Native mouse input:** The real Windows pointer is moved into and confined to the combined virtual-desktop area. Windows handles movement, hover, clicks, double-clicks, right-click menus, menu tracking, dragging, wheel input, and mouse capture natively. A topmost, click-through cursor shadow is drawn on the physical viewer to show the real pointer shape and mapped position.
+- **Native keyboard input:** Keyboard input is delivered by Windows to the focused window on the active virtual desktop. Clicking a desktop leaves subsequent keyboard focus and input there.
+- **Application window placement:** Some applications launched from a secondary taskbar are still created on the primary desktop by Windows. SreenSplit detects newly activated windows and the pane whose taskbar was clicked, moves the real window into that pane, and fits it within `800×900`. Existing pinned applications can also be brought into the clicked pane from its taskbar button. When dual-desktop mode stops or exits, windows controlled by the program return to the physical primary display and the pointer is mapped back.
+- **Dual desktop icon layer:** Windows normally draws desktop icons only on the primary display. SreenSplit enumerates per-user and public desktop items and draws transparent icon layers on both virtual desktops. Single-click selects an item, double-click launches the real Shell item, and file changes trigger automatic refresh. If a file is created through the native desktop right-click menu on a virtual display, Explorer owns that native icon on the originating pane; the mirror layers skip the same item to avoid duplicates. On Stop or Exit, the program moves Explorer's desktop item to a free icon slot on the physical primary desktop so it remains visible after leaving split mode.
+- **AweSun support:** AweSun Flutter windows are discovered directly instead of relying only on foreground-window changes. Its main control panel can span the virtual split area. Numeric-titled `FlutterMultiWindow` remote viewers fill the selected virtual desktop, while the control panel is minimized for the session and restored afterward.
+- **Safe restoration and single instance:** Before exit, minimized and maximized states are cleared, then real windows are moved back to the physical primary display. A startup and runtime scan also enrolls visible application windows already located on the virtual displays, including windows left behind by an older build or abnormal exit, so they are restored rather than stranded on an invisible extended display. Only one instance is allowed per user session, preventing duplicate viewers and toolbars.
+- **System language:** The control window title is fixed as `ScreenSplitMirror Control`. Window text, toolbar buttons, dialogs, and error messages follow the Windows display language and automatically use Simplified Chinese or English. Override temporarily with `SCREENSPLITMIRROR_UI_LANGUAGE=zh-CN` or `en-US`.
 
-## 使用
+These are real native windows and input paths. The program does not duplicate clicks to both sides or paint simulated menus.
 
-1. 使用发布压缩包时，先完整解压，再双击 `install.cmd`；首次安装驱动时会请求管理员权限。也可以运行 `.\install.ps1 -CreateDesktopShortcut`。驱动已就绪时可直接运行 `.\install.ps1 -SkipDriver -CreateDesktopShortcut`，它只写当前用户目录。
-2. 从桌面或开始菜单的 **分屏助手** 快捷方式启动。程序会自动进入双桌面模式。
-3. 左右桌面顶部各有一个原生小工具条：
-   - **停止**：退出双桌面查看，把窗口和指针恢复到物理桌面，并显示控制窗口。
-   - **退出**：恢复窗口和指针后退出程序。
-4. 再次启动即可重新进入双桌面。向日葵/AweSun 的服务与驱动不会被安装或停止操作改动。
+## Usage
 
-运行状态写入 `%LOCALAPPDATA%\ScreenSplitMirror\status.txt`，包含当前状态、物理屏与虚拟屏坐标、GPU、FPS、累计帧数及最近一次窗口归位结果。
+1. For a release archive, extract the complete ZIP first, then double-click `install.cmd`. The first driver installation requests administrator approval through UAC. PowerShell users can also run `.\install.ps1 -CreateDesktopShortcut`. If the driver is already ready, `.\install.ps1 -SkipDriver -CreateDesktopShortcut` only updates the current user's application files and shortcuts.
+2. Start **分屏助手** on Chinese Windows or **SreenSplit** on English Windows from the desktop or Start menu. The program enters dual-desktop mode automatically.
+3. Each virtual desktop has a small native toolbar at its top edge:
+   - **Stop / 停止:** leaves dual-desktop viewing, restores windows and the pointer to the physical desktop, and shows the control window.
+   - **Exit / 退出:** restores windows and the pointer, then exits the program.
+4. Start it again to re-enter dual-desktop mode. The installer does not install, stop, or modify AweSun/Sunlogin services or drivers.
 
-## 已验证场景
+Runtime status is written to `%LOCALAPPDATA%\ScreenSplitMirror\status.txt`, including state, physical and virtual coordinates, GPU, FPS, frame count, and the latest window-placement result.
 
-- 物理屏左右各显示一个独立桌面，两个桌面各自有独立任务栏。
-- 在左侧任务栏点击文件资源管理器：窗口出现在左桌面并完整落在 `800×900` 内，右侧不被覆盖。
-- 在右侧任务栏点击 Microsoft Edge：窗口出现在右桌面并完整落在右屏范围内；其他已运行应用通过右侧任务栏唤入时也只进入右侧。
-- 在某一桌面移动鼠标：真实悬停命中由该桌面处理，另一桌面不接收移动。
-- 在某一桌面右键打开桌面菜单、悬停展开“查看”二级子菜单并点击“大图标”：菜单和选择结果只作用于该桌面。
-- 在窗口内原生拖动标题栏，窗口位置随鼠标连续移动。
-- 在右侧浏览器滚轮滚动页面，左侧窗口保持不动。
-- 点击右侧浏览器地址栏并打字，文字只出现在右侧获得焦点的地址栏中。
-- 点击活动窗口在另一侧任务栏上的重复按钮时，只执行正常的最小化，不会误把后台现有应用拉入分屏。
-- 左右桌面都显示同一组桌面快捷方式；单击只选中该侧图标，双击 Google Chrome 图标会在该侧打开真实浏览器窗口。
-- 向日葵主控制面板可在虚拟分屏中完整显示；普通用户界面与远程数字窗口采用不同的适配规则。
-- 中文系统下控制窗口显示中文正文，强制 `en-US` 时工具条、按钮、提示和控制窗口正文全部切换为英文。
-- 窗口在虚拟桌面中被最大化后点击退出，真实窗口会恢复到物理主屏，不再出现只剩桌面图标、所有窗口消失的情况。
-- 重复启动第二个进程会立即退出，不会叠加多套查看器或工具条。
-- **停止**与**退出**按钮均能恢复物理鼠标，关闭两块虚拟桌面上的图标层和工具条，并把测试中迁入虚拟桌面的真实应用窗口恢复到主屏。
+## Verified scenarios
 
-## 边界与限制
+- One independent desktop is shown on each side of the physical screen, with a separate taskbar on each.
+- Launching File Explorer from the left taskbar places its real window inside the left `800×900` pane without covering the right pane.
+- Launching Microsoft Edge from the right taskbar places it inside the right pane. Existing applications invoked from that taskbar move to the right pane as well.
+- Moving the pointer over either desktop produces native hover behavior only on that desktop.
+- Right-click desktop menus and submenus such as View → Large icons operate only on the originating desktop.
+- Native title-bar dragging follows the pointer continuously inside a pane.
+- Mouse-wheel scrolling in the right browser does not move the left window.
+- Typing in the right browser address bar affects only the focused control on the right.
+- Clicking the active window's taskbar button on the other side performs the normal minimize operation without pulling an unrelated background window into split mode.
+- Both panes display the shared desktop shortcut set; selection is local to a pane, and double-clicking Google Chrome opens a real browser window in that pane.
+- AweSun's main control panel can be shown across the virtual split area; its normal UI and numeric remote viewer use different placement rules.
+- On Chinese Windows the control UI uses Chinese. With `en-US`, toolbar buttons, prompts, and control-window text switch to English.
+- A window maximized on a virtual desktop is restored to the physical primary monitor when exiting, instead of leaving the desktop icons visible with all application windows missing.
+- A second launch exits immediately and does not create duplicate viewers or toolbars.
+- **Stop** and **Exit** both restore the physical pointer, close the icon and toolbar windows on both virtual desktops, and return real application windows to the primary monitor.
+- Creating a new text document through the native virtual-desktop right-click menu shows only one Explorer icon rather than an additional mirrored copy. After Stop or Exit, that icon is relocated to a free position on the physical primary desktop.
+- Visible application windows left on a virtual display before startup are enrolled for restoration and return to the physical monitor when dual-desktop mode ends.
 
-- 当前排布固定为 `1600×900 = 800×900 + 800×900 @ 60Hz`；虚拟屏必须与物理屏等高、宽度之和等于物理屏宽度并处于“扩展”状态。
-- 不创建第二个 Windows 登录会话；两个桌面共享同一用户的文件、进程账户和系统设置，只是显示面、输入焦点与窗口位置彼此独立。
-- 需要管理员确认的 UAC 安全桌面、锁屏界面以及部分独占全屏游戏不属于普通桌面输入范围，可能仍显示在物理主屏。
-- 普通桌面应用、浏览器、资源管理器与系统自带程序走原生窗口和输入路径；特殊驱动或自绘的独占输入程序是否支持鼠标捕获取决于该程序自身。
-- 向日葵主控面板自身强制最小宽度约 `1000 px`，因此它作为一个连续原生窗口横跨两块 `800 px` 虚拟屏的边界以保证完整显示；远程画面查看器则独占填满其中一侧。不同 AweSun 版本若更改进程或窗口类，需要按实际窗口重新适配。
+## Boundaries and limitations
 
-## 安装内容
+- The validated layout is fixed at `1600×900 = 800×900 + 800×900 @ 60Hz`. The virtual displays must be extended, have the same height as the physical display, and have widths that add up to the physical display width.
+- SreenSplit does not create a second Windows logon session. Both desktops share the same user files, processes, account, and system settings; only display surfaces, input focus, and window positions are separated.
+- UAC secure desktop, the lock screen, and some exclusive full-screen games are outside ordinary desktop capture and input handling and may remain on the physical primary display.
+- Normal desktop applications, browsers, File Explorer, and built-in Windows programs use native windows and input. Mouse-capture support for custom drivers or exclusive-input applications depends on the application itself.
+- AweSun's control panel enforces a minimum width of roughly `1000 px`, so it intentionally spans the boundary between the two `800 px` panes to stay fully visible. Its remote viewer occupies one pane. Future AweSun versions that change process or window classes may require a new placement rule.
 
-`install.ps1` 会：
+## What the installer does
 
-- 检查 Virtual Display Driver 包、SHA-256 与签名，必要时安装 `25.7.23`；
-- 把 `config/vdd_settings.xml` 放到 `C:\VirtualDisplayDriver\` 并设置 `VDDPATH`；
-- 把 `dist\` 中的程序和 SharpDX 运行库复制到 `%LOCALAPPDATA%\Programs\ScreenSplitMirror\`；
-- 创建开始菜单快捷方式 **分屏助手**；带 `-CreateDesktopShortcut` 时同时创建桌面快捷方式；
-- 在英文 Windows 上快捷方式名自动使用 **SreenSplit**；
-- 清理旧版“屏幕二分镜像”快捷方式。
+`install.ps1`:
 
-## 构建
+- verifies the Virtual Display Driver archive checksum, signatures, and version, and installs `25.7.23` only when needed;
+- places `config/vdd_settings.xml` in `C:\VirtualDisplayDriver\` and configures `VDDPATH`;
+- copies the application and SharpDX runtime files from `dist\` to `%LOCALAPPDATA%\Programs\ScreenSplitMirror\`;
+- creates the Start menu shortcut, named **分屏助手** on Chinese Windows and **SreenSplit** on English Windows;
+- creates the desktop shortcut when `-CreateDesktopShortcut` is supplied;
+- removes legacy shortcuts from older names.
 
-使用 Windows 自带的 .NET Framework 4.x `csc.exe`：
+The installer requests administrator permission only through an explicit UAC prompt. It does not elevate silently.
+
+## Build
+
+Build with the .NET Framework 4.x `csc.exe` included in Windows:
 
 ```powershell
 .\build.ps1
 ```
 
-输出位于 `dist\`：`ScreenSplitMirror.exe` 和 4 个 SharpDX DLL。
+The output in `dist\` contains `ScreenSplitMirror.exe` and four SharpDX DLLs.
 
-生成离线安装包、源码包及 SHA-256：
+Generate the offline installer archive, complete source archive, and SHA-256 checksums:
 
 ```powershell
 .\release.ps1 -Version 1.0.0
 ```
 
-输出位于 `release\`：
+The generated files in `release\` are:
 
-- `ScreenSplitMirror-v1.0.0-win-x64.zip`：供另一台 Windows x64 电脑解压并运行 `install.cmd` 的离线安装包；
-- `ScreenSplitMirror-v1.0.0-source.zip`：用于 GitHub、Gitee 仓库或 Release 附件的完整源码包；
-- `SHA256SUMS.txt`：两个压缩包的校验值。
+- `ScreenSplitMirror-v1.0.0-win-x64.zip`: offline installer package for another Windows x64 computer; extract it and run `install.cmd`;
+- `ScreenSplitMirror-v1.0.0-source.zip`: complete source archive for a GitHub/Gitee repository or Release attachment;
+- `SHA256SUMS.txt` and per-archive `.sha256` files.
 
-## 第三方组件
+## Requirements
 
-- SharpDX `4.2.0`（MIT）— `LICENSE-SharpDX.txt`
-- Virtual Display Driver `25.7.23`（MIT，VirtualDrivers / MikeTheTech）
-- nefcon `v1.17.40`（Nefarius Software Solutions，用于安装签名驱动）
+- Windows 10 or Windows 11 x64.
+- A physical display configured for the validated `1600×900` layout, with the bundled Virtual Display Driver creating two `800×900` virtual displays.
+- Administrator approval for first-time virtual display driver installation.
+- No network connection is required after downloading the release package. The offline ZIP includes the application, SharpDX, Virtual Display Driver `25.7.23`, and nefcon `1.17.40`.
 
-## 许可证
+## Third-party components
 
-本项目源码采用 MIT License，完整条款见 `LICENSE`。随包分发的第三方组件同样采用 MIT License，各自版权与许可文本见 `LICENSE-*.txt` 和 `THIRD_PARTY_NOTICES.md`。
+- SharpDX `4.2.0` (MIT) — `LICENSE-SharpDX.txt`
+- Virtual Display Driver `25.7.23` (MIT, VirtualDrivers / MikeTheTech)
+- nefcon `v1.17.40` (MIT, Nefarius Software Solutions, used to install the signed driver)
+
+See `THIRD_PARTY_NOTICES.md` and the bundled `LICENSE-*.txt` files for source links and full notices.
+
+## License
+
+This project is released under the MIT License. See [LICENSE](LICENSE) for the full text. Bundled third-party components are also MIT-licensed; their copyright notices and license texts are shipped in `LICENSE-*.txt` and `THIRD_PARTY_NOTICES.md`.
+

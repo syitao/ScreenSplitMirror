@@ -67,7 +67,9 @@ $commonNotices = @(
 )
 $releaseDocs = @(
     'README.md',
+    'README.zh-CN.md',
     'RELEASE_NOTES.md',
+    'RELEASE_NOTES.en.md',
     'PUBLISHING.zh-CN.md'
 )
 
